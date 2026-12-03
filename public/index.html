@@ -3,67 +3,207 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>Link Grabber</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main>
-    <header>
-      <h1>Link Grabber</h1>
-      <p class="sub">Sequential download through Chrome, then extract.</p>
+  <!-- Icon sprite: static markup only -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-queued" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2.2 2.2"/></symbol>
+      <symbol id="i-opening" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.25" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".3"/><path d="M8 2.75a5.25 5.25 0 0 1 5.25 5.25" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+      <symbol id="i-downloading" viewBox="0 0 16 16"><path d="M8 2.5v8M4.75 7.5 8 10.75l3.25-3.25M3 13.5h10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-done" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-skipped" viewBox="0 0 16 16"><path d="m4 3.75 5 4.25-5 4.25M11.75 3.75v8.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-error" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 5v3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8" cy="11" r="1" fill="currentColor"/></symbol>
+      <symbol id="i-stopped" viewBox="0 0 16 16"><rect x="4.25" y="4.25" width="7.5" height="7.5" rx="1.5" fill="currentColor"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 3H4.5A1.5 1.5 0 0 0 3 4.5v6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+      <symbol id="i-clear" viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m4.5 6.25 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/></symbol>
+      <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 16 16"><rect x="4.25" y="1.75" width="7.5" height="12.5" rx="1.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 11.75h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <div class="app" id="app" data-phase="idle">
+    <header class="top">
+      <div class="brand">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="currentColor"/>
+          <path d="M10 7.5h12M16 11v10.5M11.5 17 16 21.5l4.5-4.5M9 25h14" fill="none" stroke="var(--mark-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div>
+          <h1>Link Grabber</h1>
+          <p class="tagline" id="tagline">Downloads your links one at a time in Edge, then unpacks them.</p>
+        </div>
+      </div>
+      <div class="top-right">
+        <button type="button" class="btn btn-quiet desktop-only" id="phone-btn" aria-expanded="false" aria-controls="phone-panel">
+          <svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg><span>Open on phone</span>
+        </button>
+        <p class="chip" id="state" data-state="idle" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="state-text">Idle</span></p>
+      </div>
     </header>
 
-    <section class="card banner" id="ext-banner" hidden>
-      <strong>Edge extension not detected.</strong>
-      Open this page in Edge, in the profile you want to use, then load the helper once:
-      <ol>
-        <li>Go to <code>edge://extensions</code> and turn on <b>Developer mode</b>.</li>
-        <li>Click <b>Load unpacked</b> and pick the <code>extension</code> folder inside this project.</li>
-        <li>Refresh this page.</li>
-      </ol>
+    <section class="phone-panel" id="phone-panel" hidden aria-labelledby="phone-title">
+      <div class="phone-qr" id="phone-qr" aria-label="QR code for the phone page"></div>
+      <div class="phone-body">
+        <h2 id="phone-title">Watch from your phone</h2>
+        <ol class="steps">
+          <li>Connect the phone to the same Wi-Fi as this PC.</li>
+          <li>Open the phone camera and point it at the code. Tap the link that appears.</li>
+          <li>On the phone, tap <b>Turn on alerts</b>. It beeps and vibrates when a captcha needs someone at this PC.</li>
+        </ol>
+        <p class="phone-note">Address: <code id="phone-url"></code></p>
+        <p class="phone-note">Anyone who scans this code can start and stop downloads. Show it only to people you trust. Keep this page open; the phone works through it.</p>
+        <button type="button" class="btn btn-quiet" id="phone-close">Close</button>
+      </div>
     </section>
 
-    <section class="card">
-      <label for="links">Links <span class="hint">one per line</span></label>
-      <textarea id="links" rows="10" spellcheck="false"
-        placeholder="https://filehost.example/abc123#Name.part01.rar&#10;https://filehost.example/def456#Name.part02.rar"></textarea>
+    <section class="alerts-bar" id="alerts-bar" hidden>
+      <svg aria-hidden="true"><use href="#i-bell"/></svg>
+      <p>Get a beep and vibration when a captcha needs someone at the desktop. Keep this page open and the volume up.</p>
+      <button type="button" class="btn btn-primary" id="alerts-on">Turn on alerts</button>
+    </section>
 
-      <div class="row">
-        <div class="field grow">
-          <label for="folder">Download folder</label>
+    <section class="attention" id="attention" hidden role="alert">
+      <svg aria-hidden="true"><use href="#i-bell"/></svg>
+      <div>
+        <h2>Captcha needs you</h2>
+        <p id="attention-msg"></p>
+      </div>
+      <button type="button" class="btn btn-quiet" id="attention-silence" hidden>Silence</button>
+    </section>
+
+    <section class="onboard" id="remote-banner" hidden aria-labelledby="remote-title">
+      <div class="onboard-icon" aria-hidden="true"><svg><use href="#i-plug"/></svg></div>
+      <div class="onboard-body">
+        <h2 id="remote-title">Desktop not connected</h2>
+        <p id="remote-msg">Open Link Grabber on the desktop PC (it must stay open). This page connects automatically.</p>
+      </div>
+    </section>
+
+    <div class="layout">
+      <!-- Compose -->
+      <form class="compose" id="compose" onsubmit="return false" aria-labelledby="compose-title">
+        <h2 id="compose-title" class="visually-hidden">New batch</h2>
+
+        <div class="field">
+          <div class="field-head">
+            <label for="links">Links</label>
+            <span class="count" id="link-count" aria-live="polite">One per line</span>
+          </div>
+          <textarea id="links" rows="11" spellcheck="false" autocomplete="off"
+            placeholder="https://filehost.example/abc123#Name.part01.rar&#10;https://filehost.example/def456#Name.part02.rar"></textarea>
+        </div>
+
+        <div class="field">
+          <label for="folder">Save to</label>
           <div class="picker">
-            <input id="folder" value="downloads" />
-            <button type="button" id="browse" class="ghost">Browse…</button>
+            <input id="folder" value="downloads" autocomplete="off" spellcheck="false" list="folder-list" />
+            <datalist id="folder-list"></datalist>
+            <button type="button" id="browse" class="btn btn-quiet desktop-only">Browse…</button>
           </div>
         </div>
-        <div class="field">
-          <label for="mode">Browser window</label>
-          <select id="mode">
-            <option value="minimized">Minimized</option>
-            <option value="visible">Visible</option>
-          </select>
+
+        <div class="options">
+          <div class="field">
+            <label for="mode">Edge window</label>
+            <div class="select-wrap">
+              <select id="mode">
+                <option value="minimized">Minimized</option>
+                <option value="visible">Visible</option>
+              </select>
+              <svg class="ico" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </div>
+          </div>
+          <label class="toggle" for="extract">
+            <input type="checkbox" id="extract" checked />
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-thumb"></span></span>
+            <span class="toggle-text">Extract archives when every download finishes</span>
+          </label>
         </div>
+
+        <div class="actions">
+          <button type="button" id="start" class="btn btn-primary">
+            <svg class="ico" aria-hidden="true"><use href="#i-play"/></svg>
+            <span>Start</span>
+            <kbd aria-hidden="true">Ctrl Enter</kbd>
+          </button>
+          <button type="button" id="stop" class="btn btn-quiet" disabled>Stop</button>
+        </div>
+        <p class="form-msg" id="form-msg" role="alert" hidden></p>
+      </form>
+
+      <!-- Monitor -->
+      <div class="monitor">
+        <section class="onboard" id="ext-banner" hidden aria-labelledby="onboard-title">
+          <div class="onboard-icon" aria-hidden="true"><svg><use href="#i-plug"/></svg></div>
+          <div class="onboard-body">
+            <h2 id="onboard-title">Connect the Edge helper</h2>
+            <p>Downloads run through a small extension in your own Edge profile. Open this page in that profile, then add the helper once:</p>
+            <ol class="steps">
+              <li>Go to <code>edge://extensions</code> and turn on <b>Developer mode</b>.</li>
+              <li>Click <b>Load unpacked</b> and pick the <code>extension</code> folder inside this project.</li>
+              <li>Refresh this page.</li>
+            </ol>
+            <button type="button" class="btn btn-quiet" id="reload">Refresh page</button>
+          </div>
+        </section>
+
+        <section class="hero" id="hero" aria-labelledby="summary">
+          <div class="hero-top">
+            <h2 id="summary" class="hero-summary"></h2>
+            <p class="hero-totals" id="totals"></p>
+          </div>
+          <div class="strip" id="strip" aria-hidden="true"></div>
+          <ul class="counts" id="counts" aria-label="Files by status"></ul>
+
+          <div class="now" id="now">
+            <p class="now-label" id="now-label"></p>
+            <p class="now-name" id="now-name"></p>
+            <div class="now-stats" id="now-stats">
+              <div class="stat stat-speed"><span class="stat-value" id="now-speed">–</span><span class="stat-label">Speed</span></div>
+              <div class="stat"><span class="stat-value" id="now-eta">–</span><span class="stat-label">Left on this file</span></div>
+              <div class="stat"><span class="stat-value" id="now-pct">–</span><span class="stat-label" id="now-bytes">Received</span></div>
+            </div>
+            <div class="now-bar" id="now-bar" role="progressbar" aria-label="Current file" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+          </div>
+        </section>
+
+        <section class="panel queue-panel" aria-labelledby="queue-title">
+          <div class="panel-head">
+            <h2 id="queue-title">Queue</h2>
+            <span class="panel-note" id="queue-note"></span>
+          </div>
+          <ol id="queue" class="queue"><li class="empty">Nothing queued.</li></ol>
+        </section>
+
+        <section class="panel log-panel" aria-labelledby="log-title">
+          <div class="panel-head">
+            <button type="button" class="disclose" id="log-toggle" aria-expanded="true" aria-controls="log-wrap">
+              <svg class="ico" aria-hidden="true"><use href="#i-chevron"/></svg>
+              <h2 id="log-title">Activity log</h2>
+              <span class="panel-note" id="log-count"></span>
+            </button>
+            <div class="tools">
+              <button type="button" class="btn btn-icon" id="log-copy" title="Copy log" aria-label="Copy log"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span id="log-copy-text">Copy</span></button>
+              <button type="button" class="btn btn-icon" id="log-clear" title="Clear log from this view" aria-label="Clear log"><svg class="ico" aria-hidden="true"><use href="#i-clear"/></svg><span>Clear</span></button>
+            </div>
+          </div>
+          <div class="log-wrap" id="log-wrap">
+            <pre id="log" class="log" tabindex="0" aria-label="Activity log"></pre>
+          </div>
+        </section>
       </div>
-
-      <label class="check"><input type="checkbox" id="extract" checked /> Extract archives when all downloads finish</label>
-
-      <div class="actions">
-        <button id="start">Start</button>
-        <button id="stop" class="ghost" disabled>Stop</button>
-        <span id="summary"></span>
-      </div>
-    </section>
-
-    <section class="card">
-      <h2>Queue</h2>
-      <ol id="queue"><li class="empty">Nothing queued.</li></ol>
-    </section>
-
-    <section class="card">
-      <h2>Log</h2>
-      <pre id="log"></pre>
-    </section>
-  </main>
+    </div>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>
