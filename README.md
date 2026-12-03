@@ -45,7 +45,7 @@ Files download to `<Downloads>\LinkGrabber\` first (browser extension limit), th
 Watch and control downloads from a phone on the same Wi-Fi, and get a beep + vibration when a captcha needs someone at the desktop.
 
 1. On the desktop page, press **Open on phone** and scan the QR code with the phone camera.
-2. On the phone, tap **Turn on alerts** (browsers only allow sound after a tap). Keep the page open and the volume up.
+2. On the phone, tap **Turn on alerts**: a chime confirms it works, and **Test alarm** rings for 3 s. Browsers only allow sound after a tap, and that ends with every page load; after the first time, a tap anywhere on the page turns alerts back on. Keep the page open and the volume up.
 3. The phone can paste links, Start and Stop. It can only save into folders already used on the desktop (offered as suggestions); choose a new folder on the desktop once first.
 
 Notes:
@@ -53,7 +53,8 @@ Notes:
 - The desktop page must stay open: it is the hub that talks to the extension and moves/extracts files. The phone relays through `server.js`.
 - First run: Windows Firewall asks whether Node may accept connections. Allow it on **Private** networks.
 - Access is a secret token in the QR code, stored in `.phone-token`. Delete that file and restart to revoke every phone that has it.
-- Plain-http pages can't use push notifications or wake locks, so the phone page plays a silent audio loop to stay alive when the screen locks (Android shows it as a playing media notification). If the browser is closed or the tab is swiped away, no alert arrives.
+- Plain-http pages can't use push notifications or wake locks, so the phone page plays a silent audio loop to stay alive when the screen locks (Android shows it as a playing media notification). The alarm sound also plays from the first tap, muted; a captcha only unmutes it, because phones block *starting* audio from a background page. If the browser is closed or the tab is swiped away, no alert arrives.
+- Vibration only works while the page is on screen (Android blocks it otherwise; iPhone browsers have no vibration at all). The sound is the reliable part.
 - The captcha itself must still be solved on the desktop: the check is tied to that browser session.
 
 ## How it works
