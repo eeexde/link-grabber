@@ -661,7 +661,10 @@ const alerts = (() => {
   const VIBRATE = [400, 200, 400, 1000];
 
   function unlock() {
-    keepAlive = new Audio(makeWav(2, () => (Math.random() * 2 - 1) * 0.0015)); // inaudible hiss, but "playing"
+    // 20 Hz at -46 dB: below what phone speakers reproduce and far under hearing threshold, but not
+    // digital silence, so the browser treats the page as playing audio. 2 s = 40 whole cycles, so the
+    // loop joins without a click. (Random noise was audible as hiss with the volume up.)
+    keepAlive = new Audio(makeWav(2, (t) => Math.sin(2 * Math.PI * 20 * t) * 0.005));
     keepAlive.loop = true;
     alarm = new Audio(makeWav(2, (t) => 0.8 * (tone(t, 880, 0, 0.25) + tone(t, 1175, 0.35, 0.6))));
     alarm.loop = true;
