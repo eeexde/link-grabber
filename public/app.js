@@ -436,14 +436,30 @@ function runRemote(cmd) {
 }
 
 if (!REMOTE) {
-  // Extraction progress and phone commands from the server.
-  const events = new EventSource('/events');
-  events.onopen = () => publishState(); // server restarted: give it the current state again
-  events.onmessage = (m) => {
-    const e = JSON.parse(m.data);
-    if (e.type === 'extract') log(`Extract ${e.status}: ${e.file || ''}${e.outDir ? ' → ' + e.outDir : ''}${e.message ? ' — ' + e.message : ''}`);
-    else if (e.type === 'remote') runRemote(e.cmd);
+  // Extraction progress and phone commands from the server. This stream is also how the server knows
+  // the desktop is online for phones, so it must never stay dead: EventSource gives up for good on
+  // some failures, and a tab the browser froze (Edge sleeping tabs) loses it silently. Rebuild it.
+  let events = null, retry = 0;
+  const connectEvents = () => {
+    clearTimeout(retry);
+    events?.close();
+    events = new EventSource('/events');
+    events.onopen = () => publishState(); // server restarted: give it the current state again
+    events.onmessage = (m) => {
+      const e = JSON.parse(m.data);
+      if (e.type === 'extract') log(`Extract ${e.status}: ${e.file || ''}${e.outDir ? ' → ' + e.outDir : ''}${e.message ? ' — ' + e.message : ''}`);
+      else if (e.type === 'remote') runRemote(e.cmd);
+    };
+    events.onerror = () => {
+      if (events.readyState === EventSource.CLOSED) retry = setTimeout(connectEvents, 2000);
+    };
   };
+  connectEvents();
+  // Woken from a frozen/sleeping state, or brought back to the front: make sure the stream is alive.
+  document.addEventListener('resume', connectEvents);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && events.readyState === EventSource.CLOSED) connectEvents();
+  });
 
   // Handshake: the extension's first hello can arrive before this script loads, so keep pinging.
   let pings = 0;

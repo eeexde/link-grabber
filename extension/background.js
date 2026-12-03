@@ -57,6 +57,8 @@ chrome.action.onClicked.addListener(() => openApp().catch(() => {}));
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== 'lg-ui') return;
   ports.add(port);
+  // The dashboard tab is the hub for phones; don't let the browser discard it to save memory.
+  if (port.sender?.tab?.id != null) chrome.tabs.update(port.sender.tab.id, { autoDiscardable: false }).catch(() => {});
   port.onDisconnect.addListener(() => ports.delete(port));
   const hello = async () => {
     await snapshotReady;
