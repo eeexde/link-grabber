@@ -138,13 +138,32 @@ function pickLanAddress(ifaces) {
   return bestScore > 0 ? best : null;
 }
 
-app.get('/phone-link', async (req, res) => {
-  if (!req.desktop) return res.status(403).end();
-  const ip = pickLanAddress(os.networkInterfaces());
-  if (!ip) return res.json({ url: null });
+/** This PC's Tailscale address (100.64.0.0/10), reachable from a phone on the same tailnet anywhere. */
+function tailscaleAddress(ifaces) {
+  for (const list of Object.values(ifaces)) {
+    for (const a of list || []) {
+      if (a.internal || (a.family !== 'IPv4' && a.family !== 4)) continue;
+      const [x, y] = a.address.split('.').map(Number);
+      if (x === 100 && y >= 64 && y <= 127) return a.address;
+    }
+  }
+  return null;
+}
+
+async function phoneLink(ip) {
+  if (!ip) return null;
+  // The token travels in the fragment, which browsers never send to the server.
   const url = `http://${ip}:${PORT}/#t=${PHONE_TOKEN}`;
   const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
-  res.json({ url, display: `http://${ip}:${PORT}`, svg });
+  return { url, display: `http://${ip}:${PORT}`, svg };
+}
+
+app.get('/phone-link', async (req, res) => {
+  if (!req.desktop) return res.status(403).end();
+  const ifaces = os.networkInterfaces();
+  const lan = await phoneLink(pickLanAddress(ifaces));
+  const tailscale = await phoneLink(tailscaleAddress(ifaces));
+  res.json({ ...(lan || { url: null }), tailscale });
 });
 
 // UI log mirrored to disk for troubleshooting.

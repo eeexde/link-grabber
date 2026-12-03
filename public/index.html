@@ -61,6 +61,14 @@
           <li>On the phone, tap <b>Turn on alerts</b>. It beeps and vibrates when a captcha needs someone at this PC.</li>
         </ol>
         <p class="phone-note">Address: <code id="phone-url"></code></p>
+        <details class="phone-ts" id="phone-ts" hidden>
+          <summary>Away from home? Use Tailscale</summary>
+          <div class="phone-ts-body">
+            <div class="phone-qr" id="phone-ts-qr" aria-label="QR code for the phone page over Tailscale"></div>
+            <p class="phone-note">Works from anywhere when the phone has the Tailscale app signed in to the same account. Scan this one once too: the phone keeps a separate login per address.</p>
+            <p class="phone-note">Address: <code id="phone-ts-url"></code></p>
+          </div>
+        </details>
         <p class="phone-note">Anyone who scans this code can start and stop downloads. Show it only to people you trust. Keep this page open; the phone works through it.</p>
         <button type="button" class="btn btn-quiet" id="phone-close">Close</button>
       </div>

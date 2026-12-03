@@ -568,3 +568,8 @@ textarea:focus-visible, input:not([type="checkbox"]):focus-visible, select:focus
   .alerts-bar, .attention { grid-template-columns: auto 1fr; }
   .alerts-bar .btn, .attention .btn { grid-column: 1 / -1; width: 100%; }
 }
+
+.phone-ts { width: 100%; border-top: 1px solid var(--line); padding-top: 12px; }
+.phone-ts summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--ink-2); }
+.phone-ts-body { display: grid; gap: 10px; justify-items: start; padding-top: 12px; }
+.phone-ts .phone-qr { width: 160px; height: 160px; }
