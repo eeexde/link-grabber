@@ -73,6 +73,15 @@ function log(msg) {
   appendLog(line);
 }
 
+// Folders used for desktop-started batches: the only ones a phone may choose.
+function recentFolders() {
+  try { const l = JSON.parse(localStorage.getItem('recentFolders')); return Array.isArray(l) ? l : []; } catch { return []; }
+}
+function rememberFolder(f) {
+  const l = [f, ...recentFolders().filter((x) => x !== f)].slice(0, 8);
+  try { localStorage.setItem('recentFolders', JSON.stringify(l)); } catch {}
+}
+
 // ---- Phone mirror (desktop side) ----
 // Push a compact copy of the dashboard to the server, at most twice a second, for phones to render.
 let pubTimer = 0;
@@ -84,6 +93,7 @@ function publishState() {
       phase, current, attention, extReady, missing: isMissing(),
       running: !$('stop').disabled,
       links: $('links').value, folder: $('folder').value, extract: $('extract').checked, mode: $('mode').value,
+      folders: [...new Set([$('folder').value, ...recentFolders()])],
       items: items.map(({ link, name, status, pct, meta, received, total, speedAvg }) =>
         ({ link, name, status, pct, meta, received, total, speedAvg })),
       log: logEl.textContent.split('\n').filter(Boolean).slice(-300),
@@ -409,6 +419,11 @@ function runRemote(cmd) {
     if (!$('stop').disabled) { log('Stop pressed on phone.'); $('stop').click(); }
   } else if (cmd.type === 'start') {
     if ($('start').disabled) return log('Phone asked to start, but a job is running or the extension is not connected.');
+    // The phone may only save into folders chosen on this PC: an arbitrary path from the LAN could
+    // drop a downloaded file somewhere it runs (e.g. the Startup folder).
+    if (cmd.folder && ![$('folder').value, ...recentFolders()].includes(cmd.folder)) {
+      return log(`Phone asked to save to "${cmd.folder}". Choose that folder once on this PC first; the phone can then pick it.`);
+    }
     $('links').value = cmd.links;
     $('folder').value = cmd.folder || $('folder').value;
     $('folder').onchange();
@@ -477,6 +492,12 @@ function applyRemote({ state: s, hostOnline: online }) {
     updateLogCount();
   }
 
+  const list = $('folder-list');
+  const opts = s.folders || [];
+  if (list.children.length !== opts.length || opts.some((f, i) => list.children[i].value !== f)) {
+    list.replaceChildren(...opts.map((f) => Object.assign(document.createElement('option'), { value: f })));
+  }
+
   if (s.running) formTouched = false;
   if (!formTouched) {
     $('links').value = s.links;
@@ -525,6 +546,7 @@ $('start').onclick = async () => {
   try {
     const { folder, items: prepared } = await post('/prepare', { links: $('links').value, folder: $('folder').value });
     items = prepared.map((p) => ({ ...p, status: 'queued' }));
+    rememberFolder(folder);
     job = { folder, extract: $('extract').checked, moves: Promise.resolve(), moveFailed: false };
     setRunning(true); render();
     log(`Saving to ${folder}`);

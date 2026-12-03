@@ -46,7 +46,7 @@ Watch and control downloads from a phone on the same Wi-Fi, and get a beep + vib
 
 1. On the desktop page, press **Open on phone** and scan the QR code with the phone camera.
 2. On the phone, tap **Turn on alerts** (browsers only allow sound after a tap). Keep the page open and the volume up.
-3. The phone can paste links, Start and Stop. The folder picker is desktop-only; type a path instead.
+3. The phone can paste links, Start and Stop. It can only save into folders already used on the desktop (offered as suggestions); choose a new folder on the desktop once first.
 
 Notes:
 

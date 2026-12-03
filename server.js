@@ -115,8 +115,27 @@ app.post('/remote/cmd', (req, res) => {
  * @returns {string|null} an IPv4 address, or null if none is usable
  */
 function pickLanAddress(ifaces) {
-  // TODO(human)
-  return null;
+  // Score each candidate: home Wi-Fi/Ethernet ranges win; virtual adapters (Hyper-V, WSL, VirtualBox,
+  // Docker) and VPN overlays (Tailscale's 100.64/10) lose, since a phone on the Wi-Fi can't reach them.
+  const VIRTUAL = /vEthernet|VirtualBox|VMware|WSL|Docker|Hyper-V|Tailscale|ZeroTier|Loopback/i;
+  const score = (name, ip) => {
+    const [a, b] = ip.split('.').map(Number);
+    let s = 0;
+    if (a === 192 && b === 168) s = 3;
+    else if (a === 10) s = 2;
+    else if (a === 172 && b >= 16 && b <= 31) s = 1;
+    else return -1; // public, link-local (169.254) or CGNAT (100.64/10): not a home LAN
+    return VIRTUAL.test(name) ? s - 10 : s;
+  };
+  let best = null, bestScore = -1;
+  for (const [name, list] of Object.entries(ifaces)) {
+    for (const a of list || []) {
+      if (a.internal || (a.family !== 'IPv4' && a.family !== 4)) continue;
+      const s = score(name, a.address);
+      if (s > bestScore) { best = a.address; bestScore = s; }
+    }
+  }
+  return bestScore > 0 ? best : null;
 }
 
 app.get('/phone-link', async (req, res) => {
