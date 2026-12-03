@@ -112,6 +112,23 @@ function pageProbe() {
     window.open = function (u, ...rest) { window.__lgOpened.push(String(u)); return orig.call(window, u, ...rest); };
   }
   const label = (x) => (x.innerText || x.value || '').trim();
+
+  // datanodes.to: 2-step XFileSharing flow. Step 1 is a "Continue" form submit (op=download1);
+  // step 2 has an invisible Turnstile, then "Free download" -> 5s countdown -> download starts by
+  // itself. The generic matcher below would hit the premium "Download now" link, so never fall through.
+  if (/(^|\.)datanodes\.to$/.test(location.hostname)) {
+    const step1 = document.querySelector('button[name=method_free]');
+    if (step1) { step1.click(); return 'clicked'; }
+    const free = [...document.querySelectorAll('button')].find((b) => /^free download/i.test(label(b)));
+    const token = document.querySelector('input[name="cf-turnstile-response"]');
+    // Turnstile not solved yet: report 'cf' so a stuck (interactive) check pops the window up after 15s.
+    if (token && !token.value) return 'cf';
+    // No button = still rendering, or countdown already running ("Starting in 3s"): keep waiting.
+    if (!free || free.disabled) return 'loading';
+    free.click();
+    return 'clicked';
+  }
+
   const els = [...document.querySelectorAll('button, a, input[type=button], input[type=submit]')];
   const el = els.find((x) => /^download$/i.test(label(x))) || els.find((x) => /download/i.test(label(x)));
   if (!el) return 'none';
