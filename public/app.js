@@ -656,55 +656,89 @@ function makeWav(seconds, sample, rate = 16000) {
 const tone = (t, hz, a, b) => (t >= a && t < b ? Math.sin(2 * Math.PI * hz * t) * Math.min(1, (t - a) * 200, (b - t) * 200) : 0);
 
 const alerts = (() => {
-  let ready = false, silenced = null, buzz = 0;
+  let ready = false, starting = false, silenced = null, buzz = 0, testing = false, testTimer = 0;
+  let current = null;
   let keepAlive, alarm, chime;
   const VIBRATE = [400, 200, 400, 1000];
+  const text = $('alerts-text'), btn = $('alerts-on');
+  const setBar = (msg, label) => { text.textContent = msg; btn.textContent = label; };
 
   function unlock() {
+    if (ready || starting) return;
+    starting = true;
     // 20 Hz at -46 dB: below what phone speakers reproduce and far under hearing threshold, but not
-    // digital silence, so the browser treats the page as playing audio. 2 s = 40 whole cycles, so the
-    // loop joins without a click. (Random noise was audible as hiss with the volume up.)
+    // digital silence, so the browser treats the page as playing audio and keeps it running.
     keepAlive = new Audio(makeWav(2, (t) => Math.sin(2 * Math.PI * 20 * t) * 0.005));
     keepAlive.loop = true;
+    // The alarm loops from now on, muted; ringing only unmutes it. Phones often refuse to *start*
+    // playback from a background or locked page, but changing `muted` on playing audio always works.
     alarm = new Audio(makeWav(2, (t) => 0.8 * (tone(t, 880, 0, 0.25) + tone(t, 1175, 0.35, 0.6))));
     alarm.loop = true;
+    alarm.muted = true;
     chime = new Audio(makeWav(0.9, (t) => 0.6 * (tone(t, 660, 0, 0.3) + tone(t, 990, 0.3, 0.9) * Math.exp(-(t - 0.3) * 4))));
-    // Starting each element inside the tap "unlocks" it for later plays without a tap (needed on iPhone).
-    keepAlive.play().catch(() => {});
-    for (const a of [alarm, chime]) { a.muted = true; a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => {}); }
-    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Link Grabber', artist: 'Watching for captchas' });
-    navigator.vibrate?.(100);
-    ready = true;
-    $('alerts-bar').hidden = true;
-    attentionNow(); // a captcha may already be waiting
+    // All play() calls happen synchronously inside the tap: iPhone only allows sound started there.
+    // The chime is audible on purpose, so the user hears that alerts work.
+    const started = [keepAlive.play(), alarm.play(), chime.play()];
+    try {
+      if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Link Grabber', artist: 'Watching for captchas' });
+    } catch {}
+    navigator.vibrate?.(150);
+    Promise.all(started).then(() => {
+      ready = true;
+      try { localStorage.setItem('alertsOn', '1'); } catch {}
+      setBar('Alerts on. Keep this page open with the volume up. Vibration works only while the page is on screen.', 'Test alarm');
+      update(); // a captcha may already be waiting
+    }, (err) => {
+      for (const a of [keepAlive, alarm, chime]) a.pause();
+      setBar(`The phone blocked sound (${err.name}). Turn up the volume, allow sound for this site in the browser settings, then tap again.`, 'Try again');
+    }).finally(() => { starting = false; });
   }
 
-  let current = null;
-  function attentionNow() {
-    const ringing = current && current.index !== silenced;
-    $('attention-silence').hidden = !ringing;
+  function test() {
+    testing = true;
+    update();
+    clearTimeout(testTimer);
+    testTimer = setTimeout(() => { testing = false; update(); }, 3000);
+  }
+
+  function update() {
+    const captcha = !!current && current.index !== silenced;
+    $('attention-silence').hidden = !captcha;
     if (!ready) return;
-    if (ringing) {
-      if (alarm.paused) { alarm.currentTime = 0; alarm.play().catch(() => {}); }
-      if (!buzz) { navigator.vibrate?.(VIBRATE); buzz = setInterval(() => navigator.vibrate?.(VIBRATE), 2000); }
-    } else {
-      alarm.pause();
+    const ringing = captcha || testing;
+    if (ringing && alarm.paused) alarm.play().catch(() => {}); // phone paused it; works when on screen
+    if (ringing && alarm.muted) alarm.currentTime = 0; // start each ring at the first beep
+    alarm.muted = !ringing;
+    if (ringing && !buzz) {
+      navigator.vibrate?.(VIBRATE);
+      buzz = setInterval(() => navigator.vibrate?.(VIBRATE), 2000);
+    } else if (!ringing && buzz) {
       clearInterval(buzz); buzz = 0; navigator.vibrate?.(0);
     }
   }
 
-  $('alerts-on').onclick = unlock;
-  $('attention-silence').onclick = () => { silenced = current?.index ?? null; attentionNow(); };
-  // Coming back to the page re-arms playback the phone may have paused while it was in the background.
+  btn.onclick = () => (ready ? test() : unlock());
+  $('attention-silence').onclick = () => { silenced = current?.index ?? null; update(); };
+
+  // Sound permission ends with every page load. If alerts were on before, any tap turns them back on.
+  let wasOn = false;
+  try { wasOn = localStorage.getItem('alertsOn') === '1'; } catch {}
+  if (wasOn) setBar('Tap anywhere to turn alerts back on. Phones need one tap after every page load.', 'Turn on alerts');
+  if (wasOn) document.addEventListener('click', unlock, { capture: true, once: true });
+
+  // Coming back to the page restarts audio the phone may have paused while it was in the background.
   document.addEventListener('visibilitychange', () => {
-    if (ready && document.visibilityState === 'visible') { keepAlive.play().catch(() => {}); attentionNow(); }
+    if (!ready || document.visibilityState !== 'visible') return;
+    keepAlive.play().catch(() => {});
+    alarm.play().catch(() => {});
+    update();
   });
 
   return {
     attention(a) {
       if (!a) silenced = null; // next captcha rings again
       current = a;
-      attentionNow();
+      update();
     },
     chime() { if (ready) { chime.currentTime = 0; chime.play().catch(() => {}); navigator.vibrate?.([150, 100, 150]); } },
   };
