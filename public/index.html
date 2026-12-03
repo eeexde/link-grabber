@@ -26,6 +26,8 @@
       <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m4.5 6.25 3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" fill="currentColor"/></symbol>
       <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6.5 8h11v3.5a5.5 5.5 0 0 1-11 0zM12 17v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 16 16"><rect x="4.25" y="1.75" width="7.5" height="12.5" rx="1.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 11.75h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+      <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 21h4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     </defs>
   </svg>
 
@@ -38,11 +40,54 @@
         </svg>
         <div>
           <h1>Link Grabber</h1>
-          <p class="tagline">Downloads your links one at a time in Edge, then unpacks them.</p>
+          <p class="tagline" id="tagline">Downloads your links one at a time in Edge, then unpacks them.</p>
         </div>
       </div>
-      <p class="chip" id="state" data-state="idle" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="state-text">Idle</span></p>
+      <div class="top-right">
+        <button type="button" class="btn btn-quiet desktop-only" id="phone-btn" aria-expanded="false" aria-controls="phone-panel">
+          <svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg><span>Open on phone</span>
+        </button>
+        <p class="chip" id="state" data-state="idle" role="status" aria-live="polite"><i aria-hidden="true"></i><span id="state-text">Idle</span></p>
+      </div>
     </header>
+
+    <section class="phone-panel" id="phone-panel" hidden aria-labelledby="phone-title">
+      <div class="phone-qr" id="phone-qr" aria-label="QR code for the phone page"></div>
+      <div class="phone-body">
+        <h2 id="phone-title">Watch from your phone</h2>
+        <ol class="steps">
+          <li>Connect the phone to the same Wi-Fi as this PC.</li>
+          <li>Open the phone camera and point it at the code. Tap the link that appears.</li>
+          <li>On the phone, tap <b>Turn on alerts</b>. It beeps and vibrates when a captcha needs someone at this PC.</li>
+        </ol>
+        <p class="phone-note">Address: <code id="phone-url"></code></p>
+        <p class="phone-note">Anyone who scans this code can start and stop downloads. Show it only to people you trust. Keep this page open; the phone works through it.</p>
+        <button type="button" class="btn btn-quiet" id="phone-close">Close</button>
+      </div>
+    </section>
+
+    <section class="alerts-bar" id="alerts-bar" hidden>
+      <svg aria-hidden="true"><use href="#i-bell"/></svg>
+      <p>Get a beep and vibration when a captcha needs someone at the desktop. Keep this page open and the volume up.</p>
+      <button type="button" class="btn btn-primary" id="alerts-on">Turn on alerts</button>
+    </section>
+
+    <section class="attention" id="attention" hidden role="alert">
+      <svg aria-hidden="true"><use href="#i-bell"/></svg>
+      <div>
+        <h2>Captcha needs you</h2>
+        <p id="attention-msg"></p>
+      </div>
+      <button type="button" class="btn btn-quiet" id="attention-silence" hidden>Silence</button>
+    </section>
+
+    <section class="onboard" id="remote-banner" hidden aria-labelledby="remote-title">
+      <div class="onboard-icon" aria-hidden="true"><svg><use href="#i-plug"/></svg></div>
+      <div class="onboard-body">
+        <h2 id="remote-title">Desktop not connected</h2>
+        <p id="remote-msg">Open Link Grabber on the desktop PC (it must stay open). This page connects automatically.</p>
+      </div>
+    </section>
 
     <div class="layout">
       <!-- Compose -->
@@ -62,7 +107,7 @@
           <label for="folder">Save to</label>
           <div class="picker">
             <input id="folder" value="downloads" autocomplete="off" spellcheck="false" />
-            <button type="button" id="browse" class="btn btn-quiet">Browse…</button>
+            <button type="button" id="browse" class="btn btn-quiet desktop-only">Browse…</button>
           </div>
         </div>
 

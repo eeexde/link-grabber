@@ -60,7 +60,7 @@ chrome.runtime.onConnect.addListener((port) => {
   port.onDisconnect.addListener(() => ports.delete(port));
   const hello = async () => {
     await snapshotReady;
-    port.postMessage({ type: 'hello', running: !!job, snapshot });
+    port.postMessage({ type: 'hello', running: !!job, snapshot, attention: job?.attention || null });
   };
   port.onMessage.addListener((msg) => {
     if (msg.type === 'start') startJob(msg).catch((e) => send({ type: 'log', message: 'Fatal: ' + e.message }));
@@ -152,6 +152,12 @@ async function probe(tabId) {
 
 // ---- Job control ------------------------------------------------------------
 
+function clearAttention() {
+  if (!job?.attention) return;
+  job.attention = null;
+  send({ type: 'attention', index: null, message: null });
+}
+
 async function processItem(i) {
   const it = job.items[i];
   job.current = i;
@@ -169,18 +175,28 @@ async function processItem(i) {
   const t0 = Date.now();
   let shown = false;
   let state = 'loading';
-  while (job.dlId == null) {
-    if (job.stopped) throw new Error('Stopped');
-    state = await probe(job.mainTabId);
-    if (state === 'cf' && !shown && job.mode !== 'visible' && Date.now() - t0 > 15000) {
-      shown = true;
-      await chrome.windows.update(job.windowId, { state: 'normal', focused: true }).catch(() => {});
-      send({ type: 'log', message: 'Cloudflare check needs you: click the checkbox in the Edge window that just appeared.' });
+  try {
+    while (job.dlId == null) {
+      if (job.stopped) throw new Error('Stopped');
+      state = await probe(job.mainTabId);
+      // 'cf' for 15s means the check turned interactive. Visible mode still alerts (the phone
+      // needs to know), it just doesn't move the window.
+      if (state === 'cf' && !job.attention && Date.now() - t0 > 15000) {
+        if (job.mode !== 'visible') {
+          shown = true;
+          await chrome.windows.update(job.windowId, { state: 'normal', focused: true }).catch(() => {});
+        }
+        job.attention = { index: i, message: `File ${i + 1}: click the checkbox in the Edge window on the desktop.` };
+        send({ type: 'attention', ...job.attention });
+        send({ type: 'log', message: 'Cloudflare check needs you: click the checkbox in the Edge window that just appeared.' });
+      }
+      if (Date.now() - t0 > (job.attention || shown ? 200000 : 90000)) {
+        throw new Error(state === 'none' ? 'No download button found' : state === 'cf' ? 'Stuck on Cloudflare check' : 'Download never started');
+      }
+      await waitFor(() => job.dlId != null || job.stopped, state === 'clicked' ? 5000 : 1000);
     }
-    if (Date.now() - t0 > (shown ? 200000 : 90000)) {
-      throw new Error(state === 'none' ? 'No download button found' : state === 'cf' ? 'Stuck on Cloudflare check' : 'Download never started');
-    }
-    await waitFor(() => job.dlId != null || job.stopped, state === 'clicked' ? 5000 : 1000);
+  } finally {
+    clearAttention();
   }
   if (shown) chrome.windows.update(job.windowId, { state: 'minimized' }).catch(() => {});
 

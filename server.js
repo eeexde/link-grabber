@@ -1,37 +1,131 @@
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { exec, execFile } from 'node:child_process';
+import QRCode from 'qrcode';
 import { extractAll } from './lib/extractor.js';
 
-const PORT = 4321;
+const PORT = Number(process.env.PORT) || 4321;
 const app = express();
 
-// Local-only API with privileged actions (move files, run extractors, folder dialog).
+// ---- Phone access token ----
+// The phone reaches this server over the LAN, so everything it can do is gated by a secret token
+// carried in the QR code. Persisted so a scanned QR keeps working across restarts; delete the
+// file to revoke every phone that has it.
+const TOKEN_FILE = path.resolve('.phone-token');
+let PHONE_TOKEN;
+try { PHONE_TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch {}
+if (!/^[0-9a-f]{64}$/.test(PHONE_TOKEN || '')) {
+  PHONE_TOKEN = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(TOKEN_FILE, PHONE_TOKEN);
+}
+function validToken(req) {
+  const given = Buffer.from(String(req.get('x-lg-token') || req.query.t || ''));
+  const want = Buffer.from(PHONE_TOKEN);
+  return given.length === want.length && crypto.timingSafeEqual(given, want);
+}
+
+// Desktop (loopback + localhost Host): full privileged API (move files, run extractors, folder dialog).
 // Host check blocks DNS rebinding; Origin check blocks cross-site POSTs from other pages.
+// Anyone else (the phone on the LAN): only the static UI files and the token-guarded /remote API.
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set([...ALLOWED_HOSTS].map((h) => `http://${h}`));
+const PUBLIC_FILES = new Set(['/', '/index.html', '/app.js', '/style.css']);
+const isLoopback = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 app.use((req, res, next) => {
-  if (!ALLOWED_HOSTS.has(req.headers.host)) return res.status(403).send('Forbidden host');
-  if (req.method !== 'GET' && req.method !== 'HEAD' && !ALLOWED_ORIGINS.has(req.headers.origin)) {
-    return res.status(403).json({ error: 'Forbidden origin' });
+  if (isLoopback(req) && ALLOWED_HOSTS.has(req.headers.host) && !req.path.startsWith('/remote/')) {
+    req.desktop = true;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !ALLOWED_ORIGINS.has(req.headers.origin)) {
+      return res.status(403).json({ error: 'Forbidden origin' });
+    }
+    return next();
   }
-  next();
+  if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_FILES.has(req.path)) return next();
+  // Custom header on POST forces a CORS preflight we never answer, so other sites can't call it.
+  if (req.path.startsWith('/remote/') && validToken(req)) return next();
+  res.status(403).send('Forbidden');
 });
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.resolve('public')));
 
-// ---- Server-sent events (extraction progress) ----
+// ---- Server-sent events ----
+// Desktop clients get extraction progress and phone commands; phone clients get dashboard state.
 const clients = new Set();
+const phones = new Set();
+const sse = (res, evt) => res.write(`data: ${JSON.stringify(evt)}\n\n`);
 function emit(evt) {
-  const data = `data: ${JSON.stringify(evt)}\n\n`;
-  for (const res of clients) res.write(data);
+  for (const res of clients) sse(res, evt);
 }
-app.get('/events', (req, res) => {
+function openStream(req, res, set, onClose) {
   res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
   res.flushHeaders();
-  clients.add(res);
-  req.on('close', () => clients.delete(res));
+  set.add(res);
+  // Comment line every 20s: keeps phone browsers and Wi-Fi power saving from dropping the stream.
+  const keep = setInterval(() => res.write(': keep\n\n'), 20000);
+  req.on('close', () => { clearInterval(keep); set.delete(res); onClose?.(); });
+}
+app.get('/events', (req, res) => {
+  if (!req.desktop) return res.status(403).end();
+  openStream(req, res, clients, phoneUpdate);
+  phoneUpdate();
+});
+
+// ---- Phone relay ----
+// The desktop page stays the hub (it talks to the extension and runs moves/extraction). It pushes
+// its dashboard state here; phones receive it, and phone commands are forwarded to the desktop page.
+let dashState = null;
+const phonePayload = () => ({ type: 'state', state: dashState, hostOnline: clients.size > 0 });
+function phoneUpdate() {
+  const evt = phonePayload();
+  for (const res of phones) sse(res, evt);
+}
+app.post('/state', (req, res) => {
+  dashState = req.body && typeof req.body === 'object' ? req.body : null;
+  phoneUpdate();
+  res.end();
+});
+app.get('/remote/events', (req, res) => {
+  openStream(req, res, phones);
+  sse(res, phonePayload());
+});
+app.post('/remote/cmd', (req, res) => {
+  const b = req.body || {};
+  let cmd;
+  if (b.type === 'stop') cmd = { type: 'stop' };
+  else if (b.type === 'start') {
+    if (typeof b.links !== 'string' || b.links.length > 200000) return res.status(400).json({ error: 'Bad links' });
+    cmd = {
+      type: 'start',
+      links: b.links,
+      folder: typeof b.folder === 'string' ? b.folder.slice(0, 1000) : '',
+      extract: b.extract !== false,
+      mode: b.mode === 'visible' ? 'visible' : 'minimized',
+    };
+  } else return res.status(400).json({ error: 'Unknown command' });
+  if (!clients.size) return res.status(409).json({ error: 'The Link Grabber page is not open on the desktop.' });
+  emit({ type: 'remote', cmd });
+  res.json({ ok: true });
+});
+
+/**
+ * Choose the address the phone should use to reach this PC.
+ * @param {ReturnType<typeof os.networkInterfaces>} ifaces  e.g. { 'Wi-Fi': [{ family: 'IPv4', address: '192.168.1.20', internal: false }, ...], ... }
+ * @returns {string|null} an IPv4 address, or null if none is usable
+ */
+function pickLanAddress(ifaces) {
+  // TODO(human)
+  return null;
+}
+
+app.get('/phone-link', async (req, res) => {
+  if (!req.desktop) return res.status(403).end();
+  const ip = pickLanAddress(os.networkInterfaces());
+  if (!ip) return res.json({ url: null });
+  const url = `http://${ip}:${PORT}/#t=${PHONE_TOKEN}`;
+  const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+  res.json({ url, display: `http://${ip}:${PORT}`, svg });
 });
 
 // UI log mirrored to disk for troubleshooting.
@@ -124,7 +218,9 @@ app.post('/pick-folder', (req, res) => {
     });
 });
 
-app.listen(PORT, '127.0.0.1', () => {
+// All interfaces so a phone on the same Wi-Fi can connect; the middleware above limits what it can do.
+// The first run triggers a Windows Firewall prompt: allow it on Private networks.
+app.listen(PORT, '0.0.0.0', () => {
   const url = `http://localhost:${PORT}`;
   console.log(`Link Grabber running at ${url}`);
   if (!process.env.NO_OPEN) exec(`start "" "${url}"`);

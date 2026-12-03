@@ -5,6 +5,21 @@ let current = -1;
 let lastTick = { t: 0, bytes: 0 };
 let extReady = false;
 let job = null; // { folder, extract, moves: Promise }
+let attention = null; // { index, message } while a captcha waits for a person
+
+// Remote mode: this page was opened on a phone via the QR code. It mirrors the desktop page's state
+// (relayed by the server) and sends Start/Stop as commands; the desktop page does the real work.
+const REMOTE = !['localhost', '127.0.0.1'].includes(location.hostname);
+let token = '';
+let hostOnline = false;
+if (REMOTE) {
+  const m = location.hash.match(/t=([0-9a-f]{64})/);
+  try {
+    if (m) localStorage.setItem('lgToken', m[1]);
+    token = m ? m[1] : localStorage.getItem('lgToken') || '';
+  } catch { token = m ? m[1] : ''; }
+  if (m) history.replaceState(null, '', location.pathname); // keep the token out of the address bar
+}
 
 const fmt = (b) => {
   if (!b) return '0 B';
@@ -49,12 +64,40 @@ function appendLog(line) {
   logEl.textContent += line + '\n';
   logEl.scrollTop = logEl.scrollHeight;
   updateLogCount();
+  publishState();
 }
 
 function log(msg) {
   const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
-  fetch('/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line }) }).catch(() => {});
+  if (!REMOTE) fetch('/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line }) }).catch(() => {});
   appendLog(line);
+}
+
+// ---- Phone mirror (desktop side) ----
+// Push a compact copy of the dashboard to the server, at most twice a second, for phones to render.
+let pubTimer = 0;
+function publishState() {
+  if (REMOTE || pubTimer) return;
+  pubTimer = setTimeout(() => {
+    pubTimer = 0;
+    const s = {
+      phase, current, attention, extReady, missing: isMissing(),
+      running: !$('stop').disabled,
+      links: $('links').value, folder: $('folder').value, extract: $('extract').checked, mode: $('mode').value,
+      items: items.map(({ link, name, status, pct, meta, received, total, speedAvg }) =>
+        ({ link, name, status, pct, meta, received, total, speedAvg })),
+      log: logEl.textContent.split('\n').filter(Boolean).slice(-300),
+    };
+    fetch('/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(s) }).catch(() => {});
+  }, 500);
+}
+
+function setAttention(a) {
+  attention = a && a.message ? { index: a.index, message: a.message } : null;
+  $('attention').hidden = !attention;
+  if (attention) $('attention-msg').textContent = attention.message;
+  if (REMOTE) alerts.attention(attention);
+  publishState();
 }
 
 /** Move a finished file into the job folder; tell the extension so a later reload won't redo it. */
@@ -271,20 +314,24 @@ function updateOverview() {
   hero.dataset.mode = mode;
 
   // Tab title doubles as a progress readout while the window is in the background.
-  if (running && cur && cur.total > 0) document.title = `${Math.floor(cur.pct || 0)}% · ${current + 1}/${items.length} – Link Grabber`;
+  if (attention) document.title = '⚠ Captcha needs you – Link Grabber';
+  else if (running && cur && cur.total > 0) document.title = `${Math.floor(cur.pct || 0)}% · ${current + 1}/${items.length} – Link Grabber`;
   else if (phase === 'finished') document.title = 'Done – Link Grabber';
   else document.title = 'Link Grabber';
+  publishState();
 }
 
 function setRunning(on) {
-  $('start').disabled = on || !extReady; $('stop').disabled = !on;
+  $('start').disabled = on || !extReady || (REMOTE && !hostOnline); $('stop').disabled = !on;
   if (on) { if (phase !== 'extracting') phase = 'running'; } else if (phase === 'running') phase = 'idle';
   $('links').readOnly = on;
   updateOverview();
 }
 
 async function post(url, body) {
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const headers = { 'Content-Type': 'application/json' };
+  if (REMOTE) headers['X-LG-Token'] = token;
+  const res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
@@ -303,6 +350,7 @@ window.addEventListener('message', (m) => {
       log('Edge extension connected. Ready.');
       if (e.snapshot && !job) restore(e.snapshot, e.running);
     }
+    setAttention(e.attention);
     setRunning(e.running || !!job);
     $('summary').textContent ||= 'Extension connected';
     return;
@@ -330,7 +378,10 @@ window.addEventListener('message', (m) => {
     it.meta = `${fmt(e.received)} / ${e.total > 0 ? fmt(e.total) : '?'}` + (speed > 0 ? ` · ${fmt(speed)}/s` : '');
   } else if (e.type === 'log') {
     log(e.message);
+  } else if (e.type === 'attention') {
+    setAttention(e);
   } else if (e.type === 'finished') {
+    setAttention(null);
     finish(e);
   }
   render();
@@ -352,20 +403,101 @@ async function finish({ stopped, failed, interrupted }) {
   toExt({ type: 'ack' }); // post-processing done; extension can drop its saved job
 }
 
-// Extraction progress from the server.
-new EventSource('/events').onmessage = (m) => {
-  const e = JSON.parse(m.data);
-  if (e.type === 'extract') log(`Extract ${e.status}: ${e.file || ''}${e.outDir ? ' → ' + e.outDir : ''}${e.message ? ' — ' + e.message : ''}`);
-};
+/** A command relayed from the phone. Runs through the same buttons a desktop user would press. */
+function runRemote(cmd) {
+  if (cmd.type === 'stop') {
+    if (!$('stop').disabled) { log('Stop pressed on phone.'); $('stop').click(); }
+  } else if (cmd.type === 'start') {
+    if ($('start').disabled) return log('Phone asked to start, but a job is running or the extension is not connected.');
+    $('links').value = cmd.links;
+    $('folder').value = cmd.folder || $('folder').value;
+    $('folder').onchange();
+    $('extract').checked = cmd.extract;
+    $('mode').value = cmd.mode;
+    updateLinkCount();
+    $('start').click();
+    log('Started from phone.');
+  }
+}
 
-// Handshake: the extension's first hello can arrive before this script loads, so keep pinging.
-let pings = 0;
-const pinger = setInterval(() => {
-  if (extReady) return clearInterval(pinger);
+if (!REMOTE) {
+  // Extraction progress and phone commands from the server.
+  const events = new EventSource('/events');
+  events.onopen = () => publishState(); // server restarted: give it the current state again
+  events.onmessage = (m) => {
+    const e = JSON.parse(m.data);
+    if (e.type === 'extract') log(`Extract ${e.status}: ${e.file || ''}${e.outDir ? ' → ' + e.outDir : ''}${e.message ? ' — ' + e.message : ''}`);
+    else if (e.type === 'remote') runRemote(e.cmd);
+  };
+
+  // Handshake: the extension's first hello can arrive before this script loads, so keep pinging.
+  let pings = 0;
+  const pinger = setInterval(() => {
+    if (extReady) return clearInterval(pinger);
+    toExt({ type: 'ping' });
+    if (++pings === 3) { $('ext-banner').hidden = false; setRunning(false); }
+  }, 500);
   toExt({ type: 'ping' });
-  if (++pings === 3) { $('ext-banner').hidden = false; setRunning(false); }
-}, 500);
-toExt({ type: 'ping' });
+}
+
+// ---- Phone side: mirror the desktop ----
+let formTouched = false; // phone user is composing a batch; don't overwrite their typing
+
+/** Copy desktop state into this page's model, reusing objects so rows aren't rebuilt every tick. */
+function applyRemote({ state: s, hostOnline: online }) {
+  hostOnline = online;
+  $('remote-banner').hidden = online;
+  if (!online || !s) {
+    extReady = false;
+    $('ext-banner').hidden = true;
+    setAttention(null);
+    setRunning(false);
+    return render();
+  }
+  extReady = s.extReady;
+  $('ext-banner').hidden = !s.missing;
+
+  const sameRows = items.length === s.items.length && items.every((it, i) => it.link === s.items[i].link);
+  if (sameRows) s.items.forEach((it, i) => Object.assign(items[i], it));
+  else items = s.items;
+  current = s.current;
+
+  const prev = phase;
+  phase = s.phase;
+  if (prev !== phase && ['running', 'extracting'].includes(prev) && ['finished', 'failed'].includes(phase)) {
+    alerts.chime();
+  }
+  setAttention(s.attention);
+
+  const text = s.log.length ? s.log.join('\n') + '\n' : '';
+  if (logEl.textContent !== text) {
+    const atBottom = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8;
+    logEl.textContent = text;
+    if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+    updateLogCount();
+  }
+
+  if (s.running) formTouched = false;
+  if (!formTouched) {
+    $('links').value = s.links;
+    $('folder').value = s.folder;
+    $('extract').checked = s.extract;
+    $('mode').value = s.mode;
+    updateLinkCount();
+  }
+  setRunning(s.running);
+  render();
+}
+
+if (REMOTE) {
+  document.body.classList.add('is-remote');
+  $('tagline').textContent = 'Controlling the downloads on your desktop.';
+  $('remote-banner').hidden = false;
+  $('alerts-bar').hidden = !token;
+  if (!token) $('remote-msg').textContent = 'This page needs the QR code from the desktop. Open Link Grabber on the desktop, press "Open on phone", and scan the code.';
+  else new EventSource('/remote/events?t=' + token).onmessage = (m) => applyRemote(JSON.parse(m.data));
+  for (const id of ['links', 'folder', 'extract', 'mode']) $(id).addEventListener('input', () => { formTouched = true; });
+}
 
 // ---- Controls ----
 function showFormMsg(text) {
@@ -376,6 +508,17 @@ function showFormMsg(text) {
 
 $('start').onclick = async () => {
   showFormMsg('');
+  if (REMOTE) {
+    try {
+      await post('/remote/cmd', {
+        type: 'start', links: $('links').value, folder: $('folder').value,
+        extract: $('extract').checked, mode: $('mode').value,
+      });
+      formTouched = false;
+      $('start').disabled = true; // re-enabled by the next state update if the desktop refused
+    } catch (err) { showFormMsg(err.message); }
+    return;
+  }
   if (!extReady) return log('Extension not connected.');
   logEl.textContent = '';
   updateLogCount();
@@ -391,7 +534,10 @@ $('start').onclick = async () => {
     showFormMsg(err.message);
   }
 };
-$('stop').onclick = () => toExt({ type: 'stop' });
+$('stop').onclick = () => {
+  if (REMOTE) post('/remote/cmd', { type: 'stop' }).catch((err) => showFormMsg(err.message));
+  else toExt({ type: 'stop' });
+};
 
 try { const saved = localStorage.getItem('folder'); if (saved) $('folder').value = saved; } catch {}
 $('folder').onchange = () => { try { localStorage.setItem('folder', $('folder').value); } catch {} };
@@ -467,5 +613,99 @@ $('log-toggle').onclick = () => {
 try { if (localStorage.getItem('logOpen') === '0') setLogOpen(false); } catch {}
 
 $('reload').onclick = () => location.reload();
+
+// ---- Phone alerts ----
+// Plain-http pages can't use notifications or wake locks, so the phone page alerts with sound
+// and vibration. Browsers only allow sound after a tap, hence the "Turn on alerts" button. A
+// near-silent loop keeps playing afterwards so the phone doesn't freeze the page when the screen locks.
+
+/** Build a mono 16-bit WAV as a blob URL; sample(t) returns -1..1. */
+function makeWav(seconds, sample, rate = 16000) {
+  const n = Math.floor(seconds * rate);
+  const buf = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (o, s) => [...s].forEach((c, i) => buf.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); buf.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
+  buf.setUint32(16, 16, true); buf.setUint16(20, 1, true); buf.setUint16(22, 1, true);
+  buf.setUint32(24, rate, true); buf.setUint32(28, rate * 2, true); buf.setUint16(32, 2, true); buf.setUint16(34, 16, true);
+  str(36, 'data'); buf.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) buf.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample(i / rate))) * 32767, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+const tone = (t, hz, a, b) => (t >= a && t < b ? Math.sin(2 * Math.PI * hz * t) * Math.min(1, (t - a) * 200, (b - t) * 200) : 0);
+
+const alerts = (() => {
+  let ready = false, silenced = null, buzz = 0;
+  let keepAlive, alarm, chime;
+  const VIBRATE = [400, 200, 400, 1000];
+
+  function unlock() {
+    keepAlive = new Audio(makeWav(2, () => (Math.random() * 2 - 1) * 0.0015)); // inaudible hiss, but "playing"
+    keepAlive.loop = true;
+    alarm = new Audio(makeWav(2, (t) => 0.8 * (tone(t, 880, 0, 0.25) + tone(t, 1175, 0.35, 0.6))));
+    alarm.loop = true;
+    chime = new Audio(makeWav(0.9, (t) => 0.6 * (tone(t, 660, 0, 0.3) + tone(t, 990, 0.3, 0.9) * Math.exp(-(t - 0.3) * 4))));
+    // Starting each element inside the tap "unlocks" it for later plays without a tap (needed on iPhone).
+    keepAlive.play().catch(() => {});
+    for (const a of [alarm, chime]) { a.muted = true; a.play().then(() => { a.pause(); a.currentTime = 0; a.muted = false; }).catch(() => {}); }
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Link Grabber', artist: 'Watching for captchas' });
+    navigator.vibrate?.(100);
+    ready = true;
+    $('alerts-bar').hidden = true;
+    attentionNow(); // a captcha may already be waiting
+  }
+
+  let current = null;
+  function attentionNow() {
+    const ringing = current && current.index !== silenced;
+    $('attention-silence').hidden = !ringing;
+    if (!ready) return;
+    if (ringing) {
+      if (alarm.paused) { alarm.currentTime = 0; alarm.play().catch(() => {}); }
+      if (!buzz) { navigator.vibrate?.(VIBRATE); buzz = setInterval(() => navigator.vibrate?.(VIBRATE), 2000); }
+    } else {
+      alarm.pause();
+      clearInterval(buzz); buzz = 0; navigator.vibrate?.(0);
+    }
+  }
+
+  $('alerts-on').onclick = unlock;
+  $('attention-silence').onclick = () => { silenced = current?.index ?? null; attentionNow(); };
+  // Coming back to the page re-arms playback the phone may have paused while it was in the background.
+  document.addEventListener('visibilitychange', () => {
+    if (ready && document.visibilityState === 'visible') { keepAlive.play().catch(() => {}); attentionNow(); }
+  });
+
+  return {
+    attention(a) {
+      if (!a) silenced = null; // next captcha rings again
+      current = a;
+      attentionNow();
+    },
+    chime() { if (ready) { chime.currentTime = 0; chime.play().catch(() => {}); navigator.vibrate?.([150, 100, 150]); } },
+  };
+})();
+
+// ---- Open on phone (desktop) ----
+$('phone-btn').onclick = async () => {
+  const panel = $('phone-panel');
+  const open = panel.hidden;
+  panel.hidden = !open;
+  $('phone-btn').setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  $('phone-qr').textContent = '';
+  $('phone-url').textContent = 'Loading…';
+  try {
+    const r = await fetch('/phone-link').then((x) => x.json());
+    if (!r.url) {
+      $('phone-url').textContent = 'Could not find this PC\'s Wi-Fi address. Is it connected to the network?';
+      return;
+    }
+    $('phone-qr').innerHTML = r.svg; // SVG generated by our own server
+    $('phone-url').textContent = r.display;
+  } catch (err) {
+    $('phone-url').textContent = 'Error: ' + err.message;
+  }
+};
+$('phone-close').onclick = () => $('phone-btn').click();
 
 render();

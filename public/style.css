@@ -513,3 +513,58 @@ textarea:focus-visible, input:not([type="checkbox"]):focus-visible, select:focus
 
 /* While the helper is missing, the onboarding step replaces the empty monitor. */
 .app[data-phase="missing"] .hero { display: none; }
+
+/* ---------- phone access ---------- */
+.top-right { display: flex; align-items: center; gap: 10px; flex: none; }
+.is-remote .desktop-only,
+.is-remote #start kbd { display: none; }
+#remote-banner, .alerts-bar, .attention, .phone-panel { margin-bottom: 20px; }
+
+.phone-panel {
+  display: grid; grid-template-columns: auto 1fr; gap: 24px; align-items: start;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  padding: 20px;
+}
+/* QR stays black on white in dark mode too: phone cameras read it more reliably. */
+.phone-qr { width: 200px; height: 200px; background: #fff; border-radius: 12px; padding: 8px; }
+.phone-qr svg { display: block; width: 100%; height: 100%; }
+.phone-body { display: grid; gap: 12px; justify-items: start; min-width: 0; }
+.phone-body h2 { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.phone-note { color: var(--ink-3); font-size: 13.5px; max-width: 62ch; }
+@media (max-width: 560px) {
+  .phone-panel { grid-template-columns: 1fr; }
+  .top-right #phone-btn span { display: none; }
+}
+
+.alerts-bar, .attention {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center;
+  border-radius: var(--r-panel);
+  padding: 16px 18px;
+}
+.alerts-bar > svg, .attention > svg { width: 28px; height: 28px; }
+.alerts-bar {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--ink-2); font-size: 14px;
+}
+.alerts-bar > svg { color: var(--accent); }
+
+.attention {
+  background: var(--s-error-bg);
+  border: 2px solid var(--s-error);
+  color: var(--ink);
+  animation: attention-pulse 1.2s ease-in-out infinite;
+}
+.attention > svg { color: var(--s-error); }
+.attention h2 { font-size: 18px; font-weight: 800; color: var(--s-error); letter-spacing: -0.01em; }
+.attention p { color: var(--ink-2); }
+@keyframes attention-pulse {
+  50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--s-error) 25%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) { .attention { animation: none; } }
+@media (max-width: 480px) {
+  .alerts-bar, .attention { grid-template-columns: auto 1fr; }
+  .alerts-bar .btn, .attention .btn { grid-column: 1 / -1; width: 100%; }
+}
